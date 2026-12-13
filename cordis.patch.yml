@@ -1,0 +1,4 @@
+- insert:
+    - id: cost-meter-mvp
+      name: '@local/dsh-cost-meter-mvp'
+      config: {}

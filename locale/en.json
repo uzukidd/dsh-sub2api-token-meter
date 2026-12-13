@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cost meter",
+    "description": "Open the sidebar card for actual costs and cache usage. Customize layout, conversion and refresh timing. DSH mode accepts public platforms only. Remember sign-in stores tokens, not passwords, in the local DSH credential file. Sign out to forget before disabling."
+  }
+}
