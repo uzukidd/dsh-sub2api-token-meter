@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 // Shared by the Host config schema and the client-side settings editor.
 const defaults = Object.freeze({
   visible: true, mode: 'standard', today: true, month: true, tokens: true, cache: true,
-  trend: true, balance: false, convert: true, rate: '0.08', symbol: '¥', interval: 10, cacheInterval: 60,
+  trend: true, balance: false, currencySymbol: '$', convert: true, rate: '0.08', symbol: '¥', interval: 10, cacheInterval: 60,
 });
 
 function cleanSettings(input) {
@@ -25,13 +25,28 @@ function cleanSettings(input) {
       if (value.length > 64 || !/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d{1,3})?$/i.test(value) ||
           Number(value) > 1e12 || (/[1-9]/.test(value.split(/e/i)[0]) && Number(value) < 1e-12)) throw Error('invalidSettings');
     }
-    if (key === 'symbol') {
+    if (key === 'symbol' || key === 'currencySymbol') {
       if (typeof value !== 'string' || /\p{C}/u.test(value) || [...value.trim()].length > 8) throw Error('invalidSettings');
       value = value.trim();
     }
     result[key] = value;
   }
   return result;
+}
+
+const compactFormats = {
+  'zh-CN': new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 }),
+  'en-US': new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }),
+};
+
+function compactNumber(value, locale) {
+  return Number.isFinite(value) ? (compactFormats[locale] ?? compactFormats['en-US']).format(value) : '—';
+}
+
+function billedMoney(amount, symbol = defaults.currencySymbol, small = false, locale = 'en-US') {
+  if (!Number.isFinite(amount)) return '—';
+  const digits = amount && Math.abs(amount) < .01 ? 6 : small ? 2 : 4;
+  return symbol + (small && Math.abs(amount) >= 1000 ? compactNumber(amount, locale) : amount.toFixed(digits));
 }
 
 // Decimal multiplication and ties-to-even, matching token-cost-monitor conversion.py.
@@ -440,11 +455,13 @@ function createMeter({rpc, form, navigate, billing = makeBilling(), clock = Date
 }
 
 // views.js
+
 function makeViews(React, store) {
   const h = React.createElement;
   const { useState, useSyncExternalStore } = React;
   const useMeter = () => useSyncExternalStore(store.subscribe, store.getSnapshot);
   const copy = {
+    formatLocale: ['zh-CN', 'en-US'], shortTitle: ['费用', 'Cost'],
     logoutFailed: ['退出未完成，凭据可能仍在本机。请重试清除。', 'Sign-out incomplete. Credentials may still be saved. Retry removal.'],
     retryClear: ['重试清除登录', 'Retry removal'],
     layoutHint: ['标准模式显示趋势；极简模式仅显示摘要，悬停可查看完整金额和换算。', 'Standard includes the trend. Hover the minimal summary for full values and conversions.'],
@@ -464,8 +481,12 @@ function makeViews(React, store) {
     storageNote: ['不保存密码。勾选后会将令牌写入 DSH 本地凭据文件，该文件不是加密保险箱。', 'Passwords are never saved. Remembering sign-in stores tokens in the local DSH credentials file, not an encrypted vault.'],
     insecure: ['HTTP 不会加密登录信息，建议改用 HTTPS。', 'HTTP sends credentials without encryption. Use HTTPS instead.'],
     sidebar: ['侧边栏', 'Sidebar'], visible: ['显示费用卡片', 'Show cost card'], mode: ['显示模式', 'Layout'], standard: ['标准', 'Standard'], compact: ['精简', 'Compact'], minimal: ['极简', 'Minimal'],
-    conversion: ['金额换算', 'Conversion'], convert: ['显示换算金额', 'Show converted amounts'], rate: ['换算倍率', 'Multiplier'], symbol: ['货币符号', 'Currency symbol'],
-    rateHint: ['USD × 自定义倍率，仅用于显示。倍率可填 0 或 10⁻¹² 至 10¹²；符号最多 8 个字符。', 'USD × multiplier, for display only. Enter 0 or 10⁻¹² to 10¹² and up to 8 symbol characters.'],
+    currency: ['货币显示', 'Currency display'], currencySymbol: ['原始金额符号（USD）', 'Original amount symbol (USD)'],
+    currencyHint: ['最多 8 个字符，留空不显示符号。此项仅改显示，不进行换算，原始账单仍以 USD 计。', 'Up to 8 characters. Leave blank for no symbol. This does not convert amounts; the original bill is still in USD.'],
+    currencyPreview: ['显示示例', 'Preview'],
+    conversion: ['金额换算', 'Conversion'], convert: ['显示换算金额', 'Show converted amounts'], rate: ['换算倍率', 'Multiplier'], symbol: ['换算金额符号', 'Converted amount symbol'],
+    rateHint: ['USD × 自定义倍率，仅用于显示。倍率可填 0 或 10⁻¹² 至 10¹²；符号最多 8 个字符，可留空。', 'USD × multiplier, for display only. Enter 0 or 10⁻¹² to 10¹². The symbol can be blank or up to 8 characters.'],
+    tokenUnit: ['Token', 'tokens'],
     schedule: ['自动刷新', 'Auto-refresh'], interval: ['费用间隔（秒）', 'Costs (seconds)'], cacheInterval: ['缓存间隔（秒）', 'Cache (seconds)'],
     intervalHint: ['请输入 1 至 86400 的整数。缓存统计需要分页查询，建议间隔至少 60 秒。', 'Enter whole seconds from 1 to 86400. Cache queries use pagination; allow at least 60 seconds if possible.'],
     save: ['保存设置', 'Save settings'], saved: ['已保存', 'Saved'], cancel: ['取消', 'Cancel'],
@@ -494,18 +515,19 @@ function makeViews(React, store) {
     .dcm3,.dcm3 *{box-sizing:border-box}.dcm3 :is(button,input,select){font:inherit;color:inherit;min-width:0;margin:0}
     .dcm3 button{display:inline-flex;gap:5px;align-items:center;justify-content:center;min-height:28px;padding:4px 9px;background:transparent;border:0;border-radius:8px;cursor:pointer;line-height:1.35}
     .dcm3 button:enabled:hover,.dcm3 summary:hover{background:var(--hover)}.dcm3 button[aria-pressed=true]{color:var(--accent);background:var(--tint);font-weight:600}
-    .dcm3 button.primary{background:var(--accent);color:var(--dsw-alias-bg-base);padding:8px 16px;font-weight:600}.dcm3 button.primary:enabled:hover{background:var(--accent);filter:brightness(.94)}
+    .dcm3 button.primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);padding:8px 16px;font-weight:600}.dcm3 button.primary:enabled:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-button-primary-fill))}
     .dcm3 :disabled{opacity:.52;cursor:default}.dcm3 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.dcm3 svg{flex:none;display:block}
     .dcm3 .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.dcm3 .push{margin-inline-start:auto}.dcm3 .grow{flex:1;min-width:0}
     .dcm3 .note,.dcm3 small{font-size:12px;color:var(--sub);font-weight:400}.dcm3 .warning{color:var(--warn);font-size:12px}.dcm3 .accent{color:var(--accent)}
     .dcm3 .clip{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}.dcm3 .line{height:1px;background:var(--line)}
-    .dcm3.foot{flex:1 1 auto;min-width:0;width:auto;max-width:100%;padding:3px 6px;font-size:12px;container-type:inline-size}.dcm3.rail{flex:1 1 auto;min-width:0;width:36px;margin:auto;display:flex;align-items:center;justify-content:center}.dcm3.rail button{width:36px;max-width:100%;height:36px;padding:0;border-radius:12px}
-    .dcm3 .card{border:1px solid var(--line);border-radius:12px;background:linear-gradient(110deg,var(--tint),transparent 72%),var(--sheet);padding:5px 7px;min-width:0}
+    .dcm3.foot{--dcm3-item-inset:5px;--dcm3-row-inset:var(--dsh-sidebar-row-padding,12px);flex:1 1 auto;min-width:0;width:auto;max-width:100%;padding-block:3px;padding-inline:max(0px,calc(var(--dcm3-row-inset) - var(--dcm3-item-inset)));font-size:12px;container-type:inline-size}.dcm3.rail{flex:1 1 auto;min-width:0;width:36px;margin:auto;display:flex;align-items:center;justify-content:center}.dcm3.rail button{width:36px;max-width:100%;height:36px;padding:0;border-radius:12px}
+    .dcm3 .card{background:transparent;padding-block:5px;min-width:0}
     .dcm3 .top{display:flex;align-items:center;gap:1px;min-width:0}.dcm3 .top button{min-height:25px;padding:3px 5px}.dcm3 .top .grow{justify-content:flex-start;text-align:left;font-weight:600}
     .dcm3 .values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px}.dcm3 .values>*:last-child:nth-child(odd){grid-column:1/-1}
     .dcm3 .metric{flex-direction:column;align-items:flex-start;text-align:left;gap:1px;padding:4px 5px;min-width:0}.dcm3 .metric strong{font-size:15px;font-weight:600;letter-spacing:-.025em}.dcm3 .metric small{font-size:11px}
-    .dcm3 .chartBtn{width:100%;padding:2px 4px;display:block}.dcm3 .compact{padding:3px 5px}.dcm3 .compact .metric{padding:2px 4px;gap:0}.dcm3 .compact .metric strong{font-size:13px}
-    .dcm3 .minimal{display:flex;align-items:center;gap:1px;padding:2px;border:0}.dcm3 .minimal button{padding:3px;min-height:26px}.dcm3 .minimal .mini{flex:1;white-space:nowrap;justify-content:flex-start;font-size:11px}
+    .dcm3 .chartBtn{width:100%;padding:2px 4px;display:block}.dcm3 .compact{padding-block:3px}.dcm3 .compact .metric{padding-block:2px;gap:0}.dcm3 .compact .metric strong{font-size:13px}
+    .dcm3 .minimal{display:flex;align-items:center;gap:1px;padding-block:2px;border:0}.dcm3 .minimal button{padding:3px;min-height:26px}.dcm3 .minimal .mini{flex:1;white-space:nowrap;justify-content:flex-start;font-size:11px}
+    .dcm3.foot :is(.top .grow,.metric,.chartBtn,.minimal .mini,.narrow,.card > .warning){padding-inline:var(--dcm3-item-inset)}
     .dcm3 .panelBox{display:grid;gap:12px;padding:15px;border:1px solid var(--line);border-radius:12px;background:var(--sheet);min-width:0}
     .dcm3.panel{max-width:960px;margin:0 auto;padding:12px 0 24px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}.dcm3.panel h2,.dcm3.panel h3{margin:0;font-size:15px;font-weight:600;line-height:1.4}.dcm3.panel h2{font-size:19px}
     .dcm3 .group{display:flex;flex-wrap:wrap;gap:2px;padding:2px;border:1px solid var(--line);border-radius:10px;width:fit-content;max-width:100%}
@@ -516,10 +538,9 @@ function makeViews(React, store) {
     .dcm3 .tableWrap{overflow:auto;min-width:0;max-height:360px}.dcm3 table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}.dcm3 :is(th,td){padding:7px 9px;text-align:right;border-bottom:1px solid var(--line)}.dcm3 :is(th,td):first-child{text-align:left}.dcm3 th{font-weight:500;color:var(--sub);background:var(--sheet);position:sticky;top:0}.dcm3 tbody tr:hover{background:var(--hover)}
     .dcm3 summary{cursor:pointer;color:var(--sub);font-size:12px;border-radius:6px;padding:4px}.dcm3 .rank{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}.dcm3 .track{height:5px;grid-column:1/-1;background:var(--hover);border-radius:6px;overflow:hidden}.dcm3 .track>div{height:100%;background:var(--accent);border-radius:inherit}
     .dcm3 .narrow{display:none}
-    @container (max-width:185px){.dcm3 .metric strong{font-size:12px}.dcm3 .card{padding:3px}.dcm3 .top button{padding:3px}.dcm3 .minimal button:first-child{display:none}}
-    @container (max-width:132px){.dcm3 .values{grid-template-columns:minmax(0,1fr)}.dcm3 .values .metric{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px;align-items:center;min-height:22px;padding:2px}.dcm3 .metric small:nth-child(3),.dcm3 .minimal button.accent,.dcm3 .chartBtn{display:none}}
-    @container (max-width:88px){.dcm3 .values,.dcm3 .top button:not(:first-child),.dcm3 .minimal button:not(:first-child),.dcm3 .card .warning:not(span){display:none}.dcm3 .minimal button:first-child,.dcm3 .top .grow{display:flex;flex:1;justify-content:center}.dcm3 .top .grow .clip{display:none}}
-    @container (max-width:100px){.dcm3 .card{display:none}.dcm3 .narrow{display:flex;width:100%;padding:2px;font-size:11px;gap:1px}}
+    @container (max-width:185px){.dcm3 .metric strong{font-size:12px}.dcm3 .card{padding-block:3px}.dcm3 .top button{padding-block:3px}}
+    @container (max-width:132px){.dcm3 .values{grid-template-columns:minmax(0,1fr)}.dcm3 .values .metric{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px;align-items:center;min-height:22px;padding-block:2px}.dcm3 .metric small:nth-child(3),.dcm3 .minimal button.accent,.dcm3 .chartBtn{display:none}}
+    @container (max-width:100px){.dcm3 .card{display:none}.dcm3 .narrow{display:flex;justify-content:flex-start;width:100%;padding-block:2px;font-size:11px;gap:1px}}
     @media (max-height:560px){.dcm3.foot .chartBtn{display:none}.dcm3.foot .metric{padding-block:1px}}
   `;
   const style = () => h('style', null, css);
@@ -535,22 +556,24 @@ function makeViews(React, store) {
   const muted = text => h('span', { className: 'note' }, text);
   const box = (...children) => h('section', { className: 'panelBox' }, ...children);
   const heading = label => h('h3', null, label);
-  const fmt = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-  const count = n => Number.isFinite(n) ? n.toLocaleString('en-US') : '—';
-  const short = n => Number.isFinite(n) ? fmt.format(n) : '—';
+  const count = (t, n) => Number.isFinite(n) ? n.toLocaleString(t('formatLocale')) : '—';
+  const short = (t, n) => compactNumber(n, t('formatLocale'));
   const pct = n => Number.isFinite(n) ? `${(100 * n).toFixed(1)}%` : '—';
-  const money = (n, small = false) => Number.isFinite(n) ? '$' + (small && Math.abs(n) >= 1000 ? short(n) : n.toFixed(n && Math.abs(n) < .01 ? 6 : small ? 2 : 4)) : '—';
-  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-  const stamp = value => value && Number.isFinite(Date.parse(value)) ? clock.format(new Date(value)) : '—';
+  const money = (t, settings, n, small = false) => billedMoney(n, settings.currencySymbol, small, t('formatLocale'));
+  const clocks = Object.fromEntries(['zh-CN', 'en-US'].map(locale => [locale, new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  })]));
+  const stamp = (t, value) => value && Number.isFinite(Date.parse(value)) ? clocks[t('formatLocale')].format(new Date(value)) : '—';
   const metricKeys = ['today', 'month', 'tokens', 'cache', 'balance'];
   const metricLabel = (t, key) => t(key === 'cache' ? 'hit' : key);
   function metric(t, state, key, small = false) {
     const data = state.data, stats = data?.stats;
     const amount = { today: stats?.todayCost, month: stats?.monthCost, balance: data?.balance ?? stats?.balance, total: stats?.totalCost }[key];
-    const value = key === 'cache' ? pct(data?.cache?.rate) : key === 'tokens' ? short(stats?.todayTokens) : money(amount, small);
+    const value = key === 'cache' ? pct(data?.cache?.rate) : key === 'tokens' ? short(t, stats?.todayTokens) : money(t, state.settings, amount, small);
     const extra = state.settings.convert && Number.isFinite(amount) && (key === 'today' || key === 'month') ? store.converted(amount) : '';
     const label = metricLabel(t, key);
-    const title = `${label} · ${key === 'tokens' ? count(stats?.todayTokens) : Number.isFinite(amount) ? money(amount) : value}${extra ? ' · ' + extra : ''}`;
+    const full = key === 'tokens' ? count(t, stats?.todayTokens) : Number.isFinite(amount) ? `${money(t, state.settings, amount)} USD` : value;
+    const title = `${label} · ${full}${extra ? ' · ' + extra : ''}`;
     return { label, value, extra, title, key };
   }
   function tile(item, click) {
@@ -559,14 +582,15 @@ function makeViews(React, store) {
       h('small', { className: 'clip' }, label), h('strong', { className: key === 'cache' ? 'clip accent' : 'clip' }, value),
       extra && h('small', { className: 'clip' }, extra));
   }
-  function graph(t, series, mini = false) {
+  function graph(t, settings, series, mini = false) {
+    const amount = n => money(t, settings, n);
     const values = series.map(x => x.cost).filter(Number.isFinite);
     if (!values.length) return mini ? null : muted(t('empty'));
     const low = Math.min(0, ...values), high = Math.max(0, ...values);
     const w = mini ? 260 : 660, height = mini ? 32 : 124;
     const y = n => height - 4 - (n - low) * (height - 8) / (high - low || 1);
     const x = i => series.length === 1 ? w / 2 : 4 + (w - 8) * i / (series.length - 1);
-    const summary = series.map(r => `${r.label}: ${money(r.cost)}`).join(' · ');
+    const summary = series.map(r => `${r.label}: ${amount(r.cost)}`).join(' · ');
     let line = '';
     series.forEach((r, i) => {
       if (Number.isFinite(r.cost)) line += `${Number.isFinite(series[i - 1]?.cost) ? 'L' : 'M'}${x(i)} ${y(r.cost)} `;
@@ -575,7 +599,7 @@ function makeViews(React, store) {
       !mini && [0, .5, 1].map(k => h('path', { key: k, d: `M0 ${y(low + k * (high - low))}H${w}`, stroke: 'var(--line)', strokeDasharray: '4 4' })),
       values.length === series.length && h('path', { d: `${line}L${x(series.length - 1)} ${y(0)} L${x(0)} ${y(0)} Z`, fill: 'currentColor', opacity: .09 }),
       h('path', { d: line, stroke: 'currentColor', strokeWidth: mini ? 1.6 : 2, vectorEffect: 'non-scaling-stroke', fill: 'none', strokeLinejoin: 'round' }),
-      series.map((r, i) => Number.isFinite(r.cost) && h('circle', { key: i, cx: x(i), cy: y(r.cost), r: mini ? 1.75 : 3, fill: 'currentColor' }, h('title', null, `${r.label} · ${money(r.cost)}`))));
+      series.map((r, i) => Number.isFinite(r.cost) && h('circle', { key: i, cx: x(i), cy: y(r.cost), r: mini ? 1.75 : 3, fill: 'currentColor' }, h('title', null, `${r.label} · ${amount(r.cost)}`))));
   }
   function Footer({ wide, t }) {
     const s = useMeter(), cfg = s.settings;
@@ -588,15 +612,17 @@ function makeViews(React, store) {
     const summary = [t('tab'), ...list.map(m => m.title), !list.length && status, notice && reason(t, notice)].filter(Boolean).join('\n');
     const gear = button(t('settings'), () => store.open('settings'), icon('settings'));
     const refresh = s.connected && button(t(s.refreshing ? 'refreshing' : 'refresh'), () => store.refresh(), icon('refresh', 15), { disabled: s.busy || s.logoutFailed || s.refreshing });
-    const mark = h('span', { className: notice ? 'warning' : 'accent', title: notice ? reason(t, notice) : undefined }, icon('meter', wide ? 15 : 18));
-    if (!wide) return h('div', { className: 'dcm3 rail' }, style(), button(summary, show, mark));
+    if (!wide) {
+      const mark = h('span', { className: notice ? 'warning' : 'accent' }, icon('meter', 18));
+      return h('div', { className: 'dcm3 rail' }, style(), button(summary, show, mark));
+    }
     const series = s.data?.trend7 || (s.days === 7 ? s.data?.trend : null);
-    const spark = cfg.trend && series?.length && s.connected && !simple && !compact ? graph(t, series, true) : null;
-    const title = h('div', { className: 'top' }, button(summary, show, h(React.Fragment, null, mark, h('span', { className: 'clip' }, status)), { className: 'grow' }), refresh, gear);
+    const spark = cfg.trend && series?.length && s.connected && !simple && !compact ? graph(t, cfg, series, true) : null;
+    const title = h('div', { className: 'top' }, button(summary, show, h('span', { className: 'clip' }, status), { className: 'grow' }), refresh, gear);
     return h('div', { className: 'dcm3 foot' }, style(),
-      button(summary, show, list.length ? h('span', { className:'clip' }, notice ? '! ' : '', list[0].value) : mark, {className:'narrow'}),
+      button(summary, show, h('span', { className:'clip' }, notice ? '! ' : '', list[0]?.value ?? t('shortTitle')), {className:'narrow'}),
       simple && list.length ? h('div', { className: 'card minimal' },
-        button(summary, show, mark), button(summary, show, h('span', { className: 'clip' }, notice ? '! ' : '', list.filter(m => m.key !== 'cache').map(m => m.value).join(' · ') || t('tab')), { className: 'mini' }),
+        button(summary, show, h('span', { className: 'clip' }, notice ? '! ' : '', list.filter(m => m.key !== 'cache').map(m => m.value).join(' · ') || t('tab')), { className: 'mini' }),
         cfg.cache && button(t('hit'), cache, pct(s.data.cache?.rate), { className: 'accent' }), refresh, gear)
         : h('div', { className: `card ${compact ? 'compact' : ''}` }, title,
           list.length > 0 && h('div', { className: 'values' }, list.map(m => tile(m, m.key === 'cache' ? cache : show))),
@@ -656,7 +682,12 @@ function makeViews(React, store) {
     return h('form', { className: 'panelBox', onSubmit: save }, heading(t('sidebar')), toggle('visible'),
       group(['standard', 'compact', 'minimal'].map(k => [k, t(k)]), draft.mode, change('mode'), s.busy), muted(t('layoutHint')),
       h('div', { className: 'grid' }, [...metricKeys, 'trend'].map(toggle)),
-      h('div', { className: 'line' }), heading(t('conversion')), toggle('convert'),
+      h('div', { className: 'line' }), heading(t('currency')),
+      h('div', { className: 'grid' }, field(t('currencySymbol'), draft.currencySymbol, change('currencySymbol'), {
+        disabled: s.busy, autoComplete: 'off', placeholder: '$',
+      })),
+      muted(t('currencyHint')), muted(`${t('currencyPreview')}: ${billedMoney(12.34, draft.currencySymbol.trim(), true, t('formatLocale'))}`),
+      heading(t('conversion')), toggle('convert'),
       draft.convert && h('div', { className: 'grid' },
         field(t('rate'), draft.rate, change('rate'), { type: 'number', required: true, step: 'any', min: 0, max: 1e12, disabled: s.busy }),
         field(t('symbol'), draft.symbol, change('symbol'), { disabled: s.busy })),
@@ -674,21 +705,22 @@ function makeViews(React, store) {
   }
   function Overview({ s, t }) {
     const { data: d } = s, { models = [], trend = [], period = {}, recent = [] } = d;
+    const amount = n => money(t, s.settings, n);
     const max = Math.max(0, ...models.map(m => m.cost).filter(Number.isFinite));
     const ratio = m => m.cost > 0 && max ? m.cost / max * 100 : 0;
     return h(React.Fragment, null,
       h('div', { className: 'stats' }, [...metricKeys.filter(k => k !== 'balance' || s.settings.balance), 'total'].map(key =>
         tile(metric(t, s, key), key === 'cache' ? () => store.select('cache') : undefined))),
       box(row(heading(t('daily')), h('div', { className: 'push' }, group([[7, t('seven')], [30, t('thirty')]], s.days, n => store.range(n), s.busy || s.refreshing))),
-        row(h('strong', null, `${t('period')} ${money(period.cost)}`), muted(`${t('periodTokens')} ${count(period.tokens)} · ${t('requests')} ${count(period.requests)}`)), graph(t, trend),
+        row(h('strong', null, `${t('period')} ${amount(period.cost)}`), muted(`${t('periodTokens')} ${count(t, period.tokens)} · ${t('requests')} ${count(t, period.requests)}`)), graph(t, s.settings, trend),
         trend.length > 0 && row(muted(trend[0].label), h('span', { className: 'push note' }, trend.at(-1).label)),
-        trend.length > 0 && h('details', null, h('summary', null, t('amounts')), table(['time', 'cost'], trend.map(r => [r.label, money(r.cost)]), t))),
+        trend.length > 0 && h('details', null, h('summary', null, t('amounts')), table(['time', 'cost'], trend.map(r => [r.label, amount(r.cost)]), t))),
       box(heading(t('ranking')), models.length ? models.map((m, i) => h('div', { key: i, className: 'rank' },
-        h('span', { className: 'clip', title: m.name }, m.name), h('strong', null, money(m.cost)),
+        h('span', { className: 'clip', title: m.name }, m.name), h('strong', null, amount(m.cost)),
         h('div', { className: 'track', 'aria-hidden': true }, h('div', { style: { width: `${ratio(m)}%` } })),
-        muted(`${short(m.tokens)} Token · ${t('requests')} ${count(m.requests)}`))) : muted(t('empty'))),
+        muted(`${short(t, m.tokens)} ${t('tokenUnit')} · ${t('requests')} ${count(t, m.requests)}`))) : muted(t('empty'))),
       box(row(heading(t('recent')), muted(t('dates'))), table(['time', 'model', 'input', 'output', 'read', 'write', 'cost'],
-        recent.slice(0, 20).map(r => [stamp(r.time), r.model, count(r.input), count(r.output), count(r.read), count(r.write), money(r.cost)]), t)));
+        recent.slice(0, 20).map(r => [stamp(t, r.time), r.model, count(t, r.input), count(t, r.output), count(t, r.read), count(t, r.write), amount(r.cost)]), t)));
   }
   function Panel({ t }) {
     const s = useMeter(), d = s.connected ? s.data : null;
@@ -700,11 +732,11 @@ function makeViews(React, store) {
       s.connected && row(h('strong', { className: 'grow clip', title: s.base }, d?.account || s.base), muted(t(s.proxy ? 'proxy' : 'direct')), s.remember && muted(t('remembered')),
         button(t('refresh'), () => store.refresh(), h(React.Fragment, null, icon('refresh'), t(s.refreshing ? 'refreshing' : 'refresh')), { disabled: s.busy || s.logoutFailed || s.refreshing }),
         button(t(s.logoutFailed ? 'retryClear' : 'disconnect'), () => store.logout(), t(s.logoutFailed ? 'retryClear' : 'disconnect'), { disabled: s.busy })),
-      d && row(muted(t('account')), h('span', { className: 'note push' }, `${t(s.error ? 'stale' : 'last')} ${stamp(d.fetchedAt)} · ${t('dates')}`)),
+      d && row(muted(t('account')), h('span', { className: 'note push' }, `${t(s.error ? 'stale' : 'last')} ${stamp(t, d.fetchedAt)} · ${t('dates')}`)),
       warnings.length > 0 && h('div', { role: 'alert', className: 'warning' }, warnings.map(k => reason(t, k)).join(' ')),
       !s.ready ? muted(t('loading')) : selected === 'settings' ? h(Settings, { s, t }) : !s.connected ? h(Login, { key: s.base + ':' + s.proxy, s, t }) : !d ? muted(t(s.refreshing || s.busy ? 'loading' : 'empty')) :
         selected === 'cache' ? box(heading(t('hit')), h('h2', { className: 'accent' }, pct(d.cache?.rate)), muted(t('formula')),
-          h('div', { className: 'stats' }, ['input', 'read', 'write', 'requests'].map(key => tile({ key, label: t(key), value: count(d.cache?.[key]), title: count(d.cache?.[key]) }))))
+          h('div', { className: 'stats' }, ['input', 'read', 'write', 'requests'].map(key => tile({ key, label: t(key), value: count(t, d.cache?.[key]), title: count(t, d.cache?.[key]) }))))
           : h(Overview, { s, t }));
   }
   return { Footer, Panel, dict };

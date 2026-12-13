@@ -1,10 +1,7 @@
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { fromHost } from './host-require.js';
 import { parseRequest, proxyRequest } from './transport.js';
 
-const root = process.env.DSH_INSTALL_DIR || (process.resourcesPath && join(process.resourcesPath, 'app.asar'));
-const fromHost = createRequire(root ? join(root, 'package.json') : import.meta.url);
 const { TypertRemoteService } = fromHost('@deepseek-ai/dsh-typert-protocol');
 const { credentialKey } = fromHost('@deepseek-ai/dsh-credentials');
 const KEY = credentialKey('cost-meter-mvp', 'account');

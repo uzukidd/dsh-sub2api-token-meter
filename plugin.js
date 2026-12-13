@@ -1,11 +1,9 @@
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { fromHost } from './host-require.js';
 import { defaults } from './preferences.js';
 import { apply as installService } from './server.js';
 export { inject } from './server.js';
 
-const root = process.env.DSH_INSTALL_DIR || (process.resourcesPath && join(process.resourcesPath, 'app.asar'));
-const schema = createRequire(root ? join(root, 'package.json') : import.meta.url)('@deepseek-ai/schemastery');
+const schema = fromHost('@deepseek-ai/schemastery');
 const z = schema.default ?? schema;
 // Only display and network preferences. Never store credentials in the profile patch.
 const fields = {};

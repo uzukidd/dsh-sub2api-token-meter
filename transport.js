@@ -1,13 +1,10 @@
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { Buffer } from 'node:buffer';
+import { fromHost } from './host-require.js';
 
-// A local bundle is linked, so resolve dependencies from this DSH installation.
-const hostRoot = process.env.DSH_INSTALL_DIR || (process.resourcesPath && join(process.resourcesPath, 'app.asar'));
-const fromHost = createRequire(hostRoot ? join(hostRoot, 'package.json') : import.meta.url);
 const { proxyRouteFor } = fromHost('@deepseek-ai/dsh-http-proxy');
 const { Agent, Pool, ProxyAgent, fetch: pinnedFetch } = createRequire(fromHost.resolve('@deepseek-ai/dsh-http-proxy'))('undici');
 const ipaddr = fromHost('ipaddr.js');
